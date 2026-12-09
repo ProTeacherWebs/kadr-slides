@@ -52,6 +52,19 @@ export function CreateStudioClient() {
   const [topic, setTopic] = useState("");
   const [sourceText, setSourceText] = useState("");
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const [importingFile, setImportingFile] = useState(false);
+  const [importError, setImportError] = useState<string | null>(null);
+  const [importData, setImportData] = useState<{
+    kind: "pptx" | "docx" | "pdf" | "text";
+    title: string;
+    plainText: string;
+    slideCount?: number;
+    pageCount?: number;
+    characterCount?: number;
+    preservedSlides?: Slide[];
+    preservedTheme?: PresentationTheme;
+    warnings?: string[];
+  } | null>(null);
   const [slideCount, setSlideCount] = useState(8);
   const [mode, setMode] = useState<GenerationMode>("rework");
   const [provider, setProvider] = useState<AiProviderId>("auto");
@@ -162,15 +175,96 @@ export function CreateStudioClient() {
     }
   };
 
+  const handleFileUpload = async (file: File | null) => {
+    setSelectedFile(file);
+    setImportData(null);
+    setImportError(null);
+    if (!file) return;
+
+    setImportingFile(true);
+    try {
+      const formData = new FormData();
+      formData.append("file", file);
+      const res = await fetch("/api/import", {
+        method: "POST",
+        body: formData,
+      });
+      const json = (await res.json()) as {
+        error?: string;
+        kind?: "pptx" | "docx" | "pdf" | "text";
+        title?: string;
+        plainText?: string;
+        slideCount?: number;
+        pageCount?: number;
+        characterCount?: number;
+        preservedSlides?: Slide[];
+        preservedTheme?: PresentationTheme;
+        warnings?: string[];
+      };
+
+      if (!res.ok || !json.kind) {
+        throw new Error(json.error || "Ошибка импорта файла");
+      }
+
+      setImportData({
+        kind: json.kind,
+        title: json.title || file.name,
+        plainText: json.plainText || "",
+        slideCount: json.slideCount,
+        pageCount: json.pageCount,
+        characterCount: json.characterCount,
+        preservedSlides: json.preservedSlides,
+        preservedTheme: json.preservedTheme,
+        warnings: json.warnings,
+      });
+      if (!topic.trim() && json.title) {
+        setTopic(json.title);
+      }
+    } catch (err) {
+      setImportError(
+        err instanceof Error ? err.message : "Не удалось разобрать файл"
+      );
+    } finally {
+      setImportingFile(false);
+    }
+  };
+
+  const handleOpenPreservedPptx = async () => {
+    if (!importData?.preservedSlides || !importData.preservedTheme) return;
+    await saveCustomStyle(importData.preservedTheme);
+    const now = new Date().toISOString();
+    const deck: Deck = {
+      id: createId("deck"),
+      title: topic.trim() || importData.title || "Импортированный PPTX",
+      themeId: importData.preservedTheme.id,
+      customTheme: importData.preservedTheme,
+      slides: importData.preservedSlides,
+      createdAt: now,
+      updatedAt: now,
+      sourceKind: "pptx",
+    };
+    await saveDeck(deck);
+    router.push(`/editor/${deck.id}`);
+  };
+
   const handleGenerate = async (e: React.FormEvent) => {
     e.preventDefault();
     if (isGenerating) return;
 
     const effectiveTopic =
       topic.trim() ||
+      importData?.title ||
       (selectedFile
         ? selectedFile.name.replace(/\.[^.]+$/, "")
         : sourceText.trim().slice(0, 60) || "Новая презентация");
+
+    const effectiveSourceText =
+      sourceTab === "text"
+        ? sourceText
+        : sourceTab === "import"
+          ? importData?.plainText ||
+            (selectedFile ? `Материал из файла: ${selectedFile.name}` : "")
+          : "";
 
     setIsGenerating(true);
     setStreamedSlides([]);
@@ -185,12 +279,7 @@ export function CreateStudioClient() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           topic: effectiveTopic,
-          sourceText:
-            sourceTab === "text"
-              ? sourceText
-              : sourceTab === "import" && selectedFile
-                ? `Материал из файла: ${selectedFile.name}`
-                : "",
+          sourceText: effectiveSourceText,
           slideCount,
           mode,
           themeId: activeTheme.id,
@@ -291,7 +380,11 @@ export function CreateStudioClient() {
           sourceTab === "text"
             ? "text"
             : sourceTab === "import"
-              ? "docx"
+              ? importData?.kind === "pdf"
+                ? "pdf"
+                : importData?.kind === "pptx"
+                  ? "pptx"
+                  : "docx"
               : "prompt",
         lastProviderMeta: finalMeta,
       };
@@ -416,38 +509,101 @@ export function CreateStudioClient() {
           )}
 
           {sourceTab === "import" && (
-            <div className="space-y-2.5">
+            <div className="space-y-3">
               <label className="block text-xs font-semibold text-[var(--ink-secondary)]">
                 Импорт DOCX, PDF или PPTX
               </label>
-              <label className="flex flex-col items-center justify-center gap-2 border border-dashed border-[#B6BCC4] hover:border-[var(--accent)] rounded-[6px] p-6 bg-[var(--surface-canvas)] cursor-pointer transition-colors">
+              <label className="flex flex-col items-center justify-center gap-2 border border-dashed border-[#B6BCC4] hover:border-[var(--accent)] rounded-[6px] p-5 bg-[var(--surface-canvas)] cursor-pointer transition-colors">
                 <FileArrowUp size={24} className="text-[var(--ink-secondary)]" />
-                <span className="text-sm font-medium text-[var(--ink-primary)]">
-                  {selectedFile ? selectedFile.name : "Выберите файл .docx, .pdf или .pptx"}
+                <span className="text-sm font-medium text-[var(--ink-primary)] text-center">
+                  {importingFile
+                    ? "Разбор файла…"
+                    : selectedFile
+                      ? selectedFile.name
+                      : "Выберите файл .docx, .pdf или .pptx"}
                 </span>
-                <span className="text-xs text-[var(--ink-secondary)]">
-                  Для PPTX доступно сохранение исходного дизайна и вёрстки
+                <span className="text-xs text-[var(--ink-secondary)] text-center">
+                  Для PPTX поддерживается импорт с сохранением дизайна и вёрстки
                 </span>
                 <input
+                  data-testid="import-file-input"
                   type="file"
-                  accept=".docx,.pdf,.pptx"
+                  accept=".docx,.pdf,.pptx,.txt"
                   className="sr-only"
-                  onChange={(e) => setSelectedFile(e.target.files?.[0] ?? null)}
+                  onChange={(e) => handleFileUpload(e.target.files?.[0] ?? null)}
                 />
               </label>
-              {selectedFile && (
-                <div className="flex items-center justify-between text-xs text-[var(--ink-secondary)] bg-[var(--surface-subtle)] px-3 py-2 rounded-[4px]">
-                  <span className="inline-flex items-center gap-1.5 truncate">
-                    <FileText size={14} />
-                    {selectedFile.name}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => setSelectedFile(null)}
-                    className="text-[var(--danger)] hover:underline cursor-pointer"
-                  >
-                    Сбросить
-                  </button>
+
+              {importError && (
+                <div
+                  role="alert"
+                  className="p-2.5 rounded-[4px] bg-red-50 border border-red-200 text-xs text-[var(--danger)]"
+                >
+                  {importError}
+                </div>
+              )}
+
+              {importData && (
+                <div
+                  data-testid="import-result-card"
+                  className="p-3 rounded-[4px] bg-[var(--surface-canvas)] border border-[var(--border-hairline)] space-y-2.5"
+                >
+                  <div className="flex items-center justify-between gap-2 text-xs">
+                    <span className="inline-flex items-center gap-1.5 font-semibold text-[var(--ink-primary)] truncate">
+                      <FileText size={14} />
+                      {importData.title}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => handleFileUpload(null)}
+                      className="text-[var(--danger)] hover:underline cursor-pointer shrink-0"
+                    >
+                      Сбросить
+                    </button>
+                  </div>
+
+                  <div className="text-[11px] text-[var(--ink-secondary)] font-mono">
+                    {importData.kind === "pptx"
+                      ? `PPTX · слайдов: ${importData.slideCount ?? 0}`
+                      : importData.kind === "pdf"
+                        ? `PDF · страниц: ${importData.pageCount ?? 1} · символов: ${importData.characterCount ?? 0}`
+                        : `Документ · символов: ${importData.characterCount ?? 0}`}
+                  </div>
+
+                  {importData.warnings && importData.warnings.length > 0 && (
+                    <div className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 px-2 py-1 rounded-[3px]">
+                      {importData.warnings.join(" ")}
+                    </div>
+                  )}
+
+                  {importData.kind === "pptx" && importData.preservedSlides && (
+                    <div className="pt-1 flex flex-col gap-2">
+                      <button
+                        type="button"
+                        data-testid="pptx-open-preserved"
+                        onClick={handleOpenPreservedPptx}
+                        className="w-full h-9 rounded-[4px] bg-[var(--ink-primary)] hover:opacity-90 text-white text-xs font-medium cursor-pointer"
+                      >
+                        Открыть с сохранением дизайна ({importData.slideCount} сл.)
+                      </button>
+                      <p className="text-[11px] text-[var(--ink-secondary)]">
+                        Или нажмите «Собрать презентацию» ниже, чтобы пересобрать
+                        текст в выбранном стиле через AI.
+                      </p>
+                    </div>
+                  )}
+
+                  {importData.kind !== "pptx" && importData.plainText && (
+                    <textarea
+                      rows={4}
+                      value={importData.plainText}
+                      onChange={(e) =>
+                        setImportData({ ...importData, plainText: e.target.value })
+                      }
+                      aria-label="Извлечённый текст документа"
+                      className="w-full rounded-[4px] border border-[var(--border-hairline)] bg-white p-2 text-xs text-[var(--ink-primary)]"
+                    />
+                  )}
                 </div>
               )}
             </div>

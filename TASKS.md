@@ -51,10 +51,10 @@
 ---
 
 ## Этап 6. Импорт DOCX/PDF и отдельный модуль импорта PPTX с сохранением дизайна
-- [ ] **6.1** Создать изолированный модуль `src/lib/pptx-import/` (`types.ts`, `xml-helpers.ts`, `theme-parser.ts`, `media-extractor.ts`, `shape-mapper.ts`, `slide-parser.ts`, `index.ts`) с разбором фонов, координат, шрифтов, фигур, таблиц и изображений
-- [ ] **6.2** Реализовать парсинг `.docx` (`mammoth`) и `.pdf` (`unpdf`) в `src/lib/import/document-parsers.ts`
-- [ ] **6.3** Реализовать серверный Route Handler `POST /api/import` и подключить к `/create` (сценарии «Открыть PPTX с сохранением дизайна» и «Пересобрать через AI»)
-- [ ] **6.4** Проверить `lint`, `tsc`, `build` и зафиксировать этап в GitHub
+- [x] **6.1** Создать изолированный модуль `src/lib/pptx-import/` (`types.ts`, `xml-helpers.ts`, `theme-parser.ts`, `media-extractor.ts`, `shape-mapper.ts`, `slide-parser.ts`, `index.ts`) с разбором фонов, координат, шрифтов, фигур, таблиц и изображений
+- [x] **6.2** Реализовать парсинг `.docx` (`mammoth`) и `.pdf` (`unpdf`) в `src/lib/import/document-parsers.ts`
+- [x] **6.3** Реализовать серверный Route Handler `POST /api/import` и подключить к `/create` (сценарии «Открыть PPTX с сохранением дизайна» и «Пересобрать через AI»)
+- [x] **6.4** Проверить `lint`, `tsc`, `build` и зафиксировать этап в GitHub
 
 ---
 

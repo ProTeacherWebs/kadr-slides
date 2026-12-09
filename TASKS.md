@@ -42,11 +42,11 @@
 ---
 
 ## Этап 5. AI-архитектура: Gemini Hydrogen + Groq (`openai/gpt-oss-120b`), авто-fallback и SSE-поток
-- [ ] **5.1** Реализовать `src/lib/ai/config.ts` и `src/lib/ai/providers.ts` для Gemini Hydrogen (`gemini-4-hydrogen`) и Groq (`openai/gpt-oss-120b`) с автоматическим fallback при ошибках/лимитах и телеметрией
-- [ ] **5.2** Реализовать промпты и валидацию схем в `src/lib/ai/prompts.ts` (режимы *сохранения формулировок* и *AI-переработки*, свободные AI-команды, генерация пользовательских стилей)
-- [ ] **5.3** Реализовать `GET /api/ai/status`, потоковый SSE `POST /api/ai/generate` (`ReadableStream`: `status`, `outline`, `slide`, `done`, `error`, 3–20 слайдов с защитой от переполнения), `POST /api/ai/edit` и `POST /api/ai/style`
-- [ ] **5.4** Подключить живой SSE-поток генерации, реальные AI-правки (с «До / После» и 1-шаговым Undo) и генератор стилей к интерфейсу (`/create`, `/editor/[id]`, `ProviderSelector`)
-- [ ] **5.5** Проверить `lint`, `tsc`, `build` и зафиксировать этап в GitHub
+- [x] **5.1** Реализовать `src/lib/ai/config.ts` и `src/lib/ai/providers.ts` для Gemini Hydrogen (`gemini-4-hydrogen`) и Groq (`openai/gpt-oss-120b`) с автоматическим fallback при ошибках/лимитах и телеметрией
+- [x] **5.2** Реализовать промпты и валидацию схем в `src/lib/ai/prompts.ts` (режимы *сохранения формулировок* и *AI-переработки*, свободные AI-команды, генерация пользовательских стилей)
+- [x] **5.3** Реализовать `GET /api/ai/status`, потоковый SSE `POST /api/ai/generate` (`ReadableStream`: `status`, `outline`, `slide`, `done`, `error`, 3–20 слайдов с защитой от переполнения), `POST /api/ai/edit` и `POST /api/ai/style`
+- [x] **5.4** Подключить живой SSE-поток генерации, реальные AI-правки (с «До / После» и 1-шаговым Undo) и генератор стилей к интерфейсу (`/create`, `/editor/[id]`, `ProviderSelector`)
+- [x] **5.5** Проверить `lint`, `tsc`, `build` и зафиксировать этап в GitHub
 
 ---
 

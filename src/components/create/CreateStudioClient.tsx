@@ -18,15 +18,13 @@ import {
   MAX_SLIDES,
   MIN_SLIDES,
   PresentationTheme,
+  ProviderTelemetry,
   Slide,
   SlideLayoutId,
 } from "@/types/presentation";
 import { BUILTIN_THEMES, getFontStack, resolveTheme } from "@/lib/themes/presets";
 import { buildSlideFromDraft } from "@/lib/layout/layouts";
-import {
-  buildLocalCustomStyle,
-  buildLocalDeckSlides,
-} from "@/lib/layout/local-draft-builder";
+import { buildLocalCustomStyle } from "@/lib/layout/local-draft-builder";
 import {
   deleteCustomStyle,
   getSettings,
@@ -70,6 +68,9 @@ export function CreateStudioClient() {
   const [streamedSlides, setStreamedSlides] = useState<Slide[]>([]);
   const [createdDeckId, setCreatedDeckId] = useState<string | null>(null);
   const [statusMessage, setStatusMessage] = useState<string>("");
+  const [providerMeta, setProviderMeta] = useState<ProviderTelemetry | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [creatingStyle, setCreatingStyle] = useState(false);
 
   useEffect(() => {
     listCustomStyles().then(setCustomStyles);
@@ -131,14 +132,25 @@ export function CreateStudioClient() {
 
   const handleCreateCustomStyle = async () => {
     const clean = stylePrompt.trim();
-    if (!clean) return;
-    const newTheme = buildLocalCustomStyle(clean);
-    await saveCustomStyle(newTheme);
-    const updated = await listCustomStyles();
-    setCustomStyles(updated);
-    setSelectedThemeId(newTheme.id);
-    setStylePrompt("");
-    setStyleCreatorOpen(false);
+    if (!clean || creatingStyle) return;
+    setCreatingStyle(true);
+    try {
+      const res = await fetch("/api/ai/style", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ prompt: clean, provider }),
+      });
+      const data = (await res.json()) as { theme?: PresentationTheme };
+      const newTheme = res.ok && data.theme ? data.theme : buildLocalCustomStyle(clean);
+      await saveCustomStyle(newTheme);
+      const updated = await listCustomStyles();
+      setCustomStyles(updated);
+      setSelectedThemeId(newTheme.id);
+      setStylePrompt("");
+      setStyleCreatorOpen(false);
+    } finally {
+      setCreatingStyle(false);
+    }
   };
 
   const handleDeleteCustomStyle = async (id: string) => {
@@ -163,51 +175,138 @@ export function CreateStudioClient() {
     setIsGenerating(true);
     setStreamedSlides([]);
     setCreatedDeckId(null);
-    setStatusMessage("Подготовка структуры и раскадровки…");
+    setProviderMeta(null);
+    setErrorMsg(null);
+    setStatusMessage("Подключение к AI-потоку генерации…");
 
-    const built = buildLocalDeckSlides({
-      topic: effectiveTopic,
-      sourceText:
-        sourceTab === "text"
-          ? sourceText
-          : sourceTab === "import" && selectedFile
-            ? `Материал из файла: ${selectedFile.name}`
-            : "",
-      slideCount,
-      mode,
-      theme: activeTheme,
-    });
+    try {
+      const response = await fetch("/api/ai/generate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          topic: effectiveTopic,
+          sourceText:
+            sourceTab === "text"
+              ? sourceText
+              : sourceTab === "import" && selectedFile
+                ? `Материал из файла: ${selectedFile.name}`
+                : "",
+          slideCount,
+          mode,
+          themeId: activeTheme.id,
+          customTheme: activeTheme.isCustom ? activeTheme : undefined,
+          provider,
+          allowLocalFallback: true,
+        }),
+      });
 
-    // Progressive animated reveal on the storyboard stage
-    for (let i = 0; i < built.slides.length; i++) {
-      setStatusMessage(
-        `Оформление слайда ${i + 1} из ${built.slides.length}…`
+      if (!response.ok || !response.body) {
+        const txt = await response.text().catch(() => "Ошибка сервера");
+        throw new Error(txt);
+      }
+
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+      let finalTitle = effectiveTopic;
+      let finalSlides: Slide[] = [];
+      let finalMeta: ProviderTelemetry | undefined;
+
+      const processBlock = (block: string) => {
+        const lines = block.split("\n");
+        let eventType = "message";
+        let dataLine = "";
+        for (const line of lines) {
+          if (line.startsWith("event:")) {
+            eventType = line.slice(6).trim();
+          } else if (line.startsWith("data:")) {
+            dataLine += line.slice(5).trim();
+          }
+        }
+        if (!dataLine) return;
+        const payload = JSON.parse(dataLine) as Record<string, unknown>;
+
+        if (eventType === "status") {
+          setStatusMessage(String(payload.message ?? ""));
+        } else if (eventType === "outline") {
+          if (typeof payload.title === "string") finalTitle = payload.title;
+          if (payload.providerMeta) {
+            finalMeta = payload.providerMeta as ProviderTelemetry;
+            setProviderMeta(finalMeta);
+          }
+          setStatusMessage(
+            `Генерация слайдов (${String(payload.totalSlides ?? slideCount)})…`
+          );
+        } else if (eventType === "slide") {
+          const slide = payload.slide as Slide;
+          const idx = Number(payload.index ?? 0);
+          const total = Number(payload.total ?? slideCount);
+          setStatusMessage(`Слайд ${idx + 1} из ${total} готов`);
+          setStreamedSlides((prev) => [...prev, slide]);
+        } else if (eventType === "done") {
+          if (typeof payload.title === "string") finalTitle = payload.title;
+          if (Array.isArray(payload.slides)) {
+            finalSlides = payload.slides as Slide[];
+          }
+          if (payload.providerMeta) {
+            finalMeta = payload.providerMeta as ProviderTelemetry;
+            setProviderMeta(finalMeta);
+          }
+        } else if (eventType === "error") {
+          throw new Error(String(payload.message ?? "Ошибка AI-генерации"));
+        }
+      };
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        let sepIndex = buffer.indexOf("\n\n");
+        while (sepIndex !== -1) {
+          const block = buffer.slice(0, sepIndex).trim();
+          buffer = buffer.slice(sepIndex + 2);
+          if (block) processBlock(block);
+          sepIndex = buffer.indexOf("\n\n");
+        }
+      }
+
+      if (buffer.trim()) {
+        processBlock(buffer.trim());
+      }
+
+      if (finalSlides.length === 0) {
+        throw new Error("Не получены слайды от сервера");
+      }
+
+      const now = new Date().toISOString();
+      const deck: Deck = {
+        id: createId("deck"),
+        title: finalTitle,
+        themeId: activeTheme.id,
+        customTheme: activeTheme.isCustom ? activeTheme : undefined,
+        slides: finalSlides,
+        createdAt: now,
+        updatedAt: now,
+        sourceKind:
+          sourceTab === "text"
+            ? "text"
+            : sourceTab === "import"
+              ? "docx"
+              : "prompt",
+        lastProviderMeta: finalMeta,
+      };
+
+      await saveDeck(deck);
+      setCreatedDeckId(deck.id);
+      setStatusMessage(`Готово: ${deck.slides.length} слайдов сохранено локально.`);
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error ? err.message : "Не удалось выполнить генерацию"
       );
-      await new Promise((r) => setTimeout(r, 90));
-      setStreamedSlides(built.slides.slice(0, i + 1));
+      setStatusMessage("Генерация остановлена из-за ошибки.");
+    } finally {
+      setIsGenerating(false);
     }
-
-    const now = new Date().toISOString();
-    const deck: Deck = {
-      id: createId("deck"),
-      title: built.title,
-      themeId: activeTheme.id,
-      customTheme: activeTheme.isCustom ? activeTheme : undefined,
-      slides: built.slides,
-      createdAt: now,
-      updatedAt: now,
-      sourceKind:
-        sourceTab === "text"
-          ? "text"
-          : sourceTab === "import"
-            ? "docx"
-            : "prompt",
-    };
-
-    await saveDeck(deck);
-    setCreatedDeckId(deck.id);
-    setStatusMessage(`Готово: ${deck.slides.length} слайдов сохранено локально.`);
-    setIsGenerating(false);
   };
 
   return (
@@ -552,6 +651,15 @@ export function CreateStudioClient() {
             </div>
           </div>
 
+          {errorMsg && (
+            <div
+              role="alert"
+              className="p-3 rounded-[4px] bg-red-50 border border-red-200 text-xs text-[var(--danger)]"
+            >
+              {errorMsg}
+            </div>
+          )}
+
           <button
             type="submit"
             disabled={isGenerating}
@@ -635,6 +743,21 @@ export function CreateStudioClient() {
                   <p className="text-xs text-[var(--ink-secondary)] mt-0.5">
                     {statusMessage}
                   </p>
+                  {providerMeta && (
+                    <div
+                      data-testid="generation-provider-badge"
+                      className="mt-1.5 flex flex-wrap items-center gap-2 text-[11px]"
+                    >
+                      <span className="font-mono bg-[var(--surface-canvas)] border border-[var(--border-hairline)] px-2 py-0.5 rounded-[3px] text-[var(--ink-primary)]">
+                        {providerMeta.modelUsed}
+                      </span>
+                      {providerMeta.fallbackTriggered && (
+                        <span className="text-amber-800 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded-[3px]">
+                          Fallback: {providerMeta.fallbackReason}
+                        </span>
+                      )}
+                    </div>
+                  )}
                 </div>
 
                 {createdDeckId && (

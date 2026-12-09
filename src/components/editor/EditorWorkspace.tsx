@@ -13,6 +13,7 @@ import {
   ImageElement,
   MAX_SLIDES,
   PresentationTheme,
+  ProviderTelemetry,
   SLIDE_HEIGHT,
   SLIDE_WIDTH,
   ShapeElement,
@@ -44,7 +45,6 @@ import {
   undoHistory,
   updatePresentOnly,
 } from "@/lib/editor/history";
-import { simulateLocalAiEdit } from "@/lib/editor/local-ai-edit";
 import { clamp, createId } from "@/lib/utils";
 import { EditorToolbar, InsertElementType } from "./EditorToolbar";
 import { SlideFilmstrip } from "./SlideFilmstrip";
@@ -557,12 +557,33 @@ export function EditorWorkspace({ deckId }: EditorWorkspaceProps) {
   };
 
   const handleCreateCustomStyle = async (prompt: string) => {
-    const created = buildLocalCustomStyle(prompt);
-    await saveCustomStyle(created);
-    const all = await listCustomStyles();
-    setCustomStyles(all);
-    handleApplyTheme(created);
-    showToast(`Стиль «${created.name}» создан и применён`);
+    try {
+      const res = await fetch("/api/ai/style", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ prompt, provider }),
+      });
+      const data = (await res.json()) as {
+        theme?: PresentationTheme;
+        providerMeta?: ProviderTelemetry;
+      };
+      const created =
+        res.ok && data.theme ? data.theme : buildLocalCustomStyle(prompt);
+      await saveCustomStyle(created);
+      const all = await listCustomStyles();
+      setCustomStyles(all);
+      handleApplyTheme(created);
+      showToast(
+        `Стиль «${created.name}» создан (${data.providerMeta?.modelUsed ?? "локально"})`
+      );
+    } catch {
+      const created = buildLocalCustomStyle(prompt);
+      await saveCustomStyle(created);
+      const all = await listCustomStyles();
+      setCustomStyles(all);
+      handleApplyTheme(created);
+      showToast(`Стиль «${created.name}» создан`);
+    }
   };
 
   const handleDeleteCustomStyle = async (id: string) => {
@@ -577,15 +598,50 @@ export function EditorWorkspace({ deckId }: EditorWorkspaceProps) {
   const handleRunAiCommand = async (scope: AiEditScope, command: string) => {
     setAiRunning(true);
     try {
-      const proposal = simulateLocalAiEdit({
-        deck,
-        scope,
-        slideId: activeSlide.id,
-        elementId: selectedElement?.id,
-        command,
-        theme: activeTheme,
+      const res = await fetch("/api/ai/edit", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          deck,
+          scope,
+          slideId: activeSlide.id,
+          elementId: selectedElement?.id,
+          command,
+          provider,
+          customTheme: activeTheme.isCustom ? activeTheme : undefined,
+          allowLocalFallback: true,
+        }),
       });
+      const data = (await res.json()) as {
+        summary?: string;
+        affectedSlideIds?: string[];
+        afterSlides?: Slide[];
+        providerMeta?: ProviderTelemetry;
+        error?: string;
+      };
+
+      if (!res.ok || !data.afterSlides) {
+        showToast(data.error || "Не удалось выполнить AI-правку");
+        return;
+      }
+
+      const proposal: AiEditProposal = {
+        scope,
+        command,
+        summary: data.summary || `Правка по команде «${command}»`,
+        affectedSlideIds: data.affectedSlideIds ?? [activeSlide.id],
+        beforeSlides: structuredClone(deck.slides),
+        afterSlides: data.afterSlides,
+        providerMeta: data.providerMeta ?? {
+          providerUsed: "groq",
+          modelUsed: "openai/gpt-oss-120b",
+          fallbackTriggered: false,
+          attemptedProviders: ["groq"],
+        },
+      };
       setPendingProposal(proposal);
+    } catch {
+      showToast("Ошибка соединения с AI-сервисом");
     } finally {
       setAiRunning(false);
     }

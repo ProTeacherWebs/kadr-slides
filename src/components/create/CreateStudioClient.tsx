@@ -342,7 +342,9 @@ export function CreateStudioClient() {
             setProviderMeta(finalMeta);
           }
         } else if (eventType === "error") {
-          throw new Error(String(payload.message ?? "Ошибка AI-генерации"));
+          const base = String(payload.message ?? "Ошибка AI-генерации");
+          const det = payload.details ? ` (${String(payload.details)})` : "";
+          throw new Error(`${base}${det}`);
         }
       };
 

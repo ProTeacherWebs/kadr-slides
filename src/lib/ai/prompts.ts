@@ -1,7 +1,9 @@
 import { z } from "zod";
 import {
   AiEditScope,
+  ChartType,
   Deck,
+  DiagramType,
   GenerationMode,
   MAX_SLIDES,
   MIN_SLIDES,
@@ -28,94 +30,176 @@ const VALID_LAYOUTS: SlideLayoutId[] = [
   "freeform",
 ];
 
-const SlideDraftSchema = z.object({
-  layout: z.string().optional(),
-  title: z.string().min(1).default("Слайд"),
-  subtitle: z.string().optional(),
-  eyebrow: z.string().optional(),
-  body: z.string().optional(),
-  bullets: z.array(z.string()).optional(),
-  columns: z
-    .array(
-      z.object({
-        heading: z.string(),
-        items: z.array(z.string()),
+function stripNulls(val: unknown): unknown {
+  if (val === null) return undefined;
+  if (Array.isArray(val)) return val.map(stripNulls);
+  if (typeof val === "object" && val !== undefined) {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(val)) {
+      const cleaned = stripNulls(v);
+      if (cleaned !== undefined) {
+        out[k] = cleaned;
+      }
+    }
+    return out;
+  }
+  return val;
+}
+
+function toNumber(v: unknown): number {
+  if (typeof v === "number" && Number.isFinite(v)) return v;
+  if (typeof v === "string") {
+    const cleaned = v.replace(",", ".").replace(/[^0-9.-]/g, "");
+    const n = Number(cleaned);
+    if (Number.isFinite(n)) return n;
+  }
+  return 0;
+}
+
+function normalizeChartType(raw?: unknown): ChartType {
+  const s = String(raw ?? "bar").toLowerCase();
+  if (s.includes("line")) return "line";
+  if (s.includes("area")) return "area";
+  if (s.includes("pie")) return "pie";
+  if (s.includes("donut") || s.includes("doughnut")) return "donut";
+  return "bar";
+}
+
+function normalizeDiagramType(raw?: unknown): DiagramType {
+  const s = String(raw ?? "flow").toLowerCase();
+  if (s.includes("process") || s.includes("step")) return "process";
+  if (s.includes("hier") || s.includes("tree")) return "hierarchy";
+  if (s.includes("cycle") || s.includes("loop")) return "cycle";
+  return "flow";
+}
+
+function safeParseChart(raw: unknown): SlideContentDraft["chart"] {
+  if (!raw || typeof raw !== "object") return undefined;
+  const obj = raw as Record<string, unknown>;
+  const labels = Array.isArray(obj.labels)
+    ? obj.labels.map((l) => String(l)).filter(Boolean)
+    : [];
+  const rawSeries = Array.isArray(obj.series) ? obj.series : [];
+  const series = rawSeries
+    .map((s, idx) => {
+      if (!s || typeof s !== "object") return null;
+      const sr = s as Record<string, unknown>;
+      const values = Array.isArray(sr.values) ? sr.values.map(toNumber) : [];
+      if (values.length === 0) return null;
+      return {
+        name: String(sr.name || `Серия ${idx + 1}`),
+        values,
+      };
+    })
+    .filter((s): s is { name: string; values: number[] } => s !== null);
+
+  if (labels.length === 0 || series.length === 0) return undefined;
+  return {
+    chartType: normalizeChartType(obj.chartType ?? obj.type),
+    title: String(obj.title || "Диаграмма"),
+    labels,
+    series,
+  };
+}
+
+function safeParseTable(raw: unknown): SlideContentDraft["table"] {
+  if (!raw || typeof raw !== "object") return undefined;
+  const obj = raw as Record<string, unknown>;
+  const headers = Array.isArray(obj.headers)
+    ? obj.headers.map((h) => String(h)).filter(Boolean)
+    : [];
+  const rows = Array.isArray(obj.rows)
+    ? obj.rows
+        .filter((r) => Array.isArray(r))
+        .map((r) => (r as unknown[]).map((c) => String(c ?? "")))
+    : [];
+  if (headers.length === 0) return undefined;
+  return { headers, rows };
+}
+
+function safeParseDiagram(raw: unknown): SlideContentDraft["diagram"] {
+  if (!raw || typeof raw !== "object") return undefined;
+  const obj = raw as Record<string, unknown>;
+  const nodes = Array.isArray(obj.nodes)
+    ? obj.nodes
+        .filter((n) => n && typeof n === "object")
+        .map((n, idx) => {
+          const nr = n as Record<string, unknown>;
+          return {
+            id: String(nr.id || `n${idx + 1}`),
+            label: String(nr.label || `Шаг ${idx + 1}`),
+            sublabel: nr.sublabel ? String(nr.sublabel) : undefined,
+          };
+        })
+    : [];
+  if (nodes.length < 2) return undefined;
+  const edges = Array.isArray(obj.edges)
+    ? obj.edges
+        .filter((e) => e && typeof e === "object")
+        .map((e) => {
+          const er = e as Record<string, unknown>;
+          return {
+            from: String(er.from || ""),
+            to: String(er.to || ""),
+            label: er.label ? String(er.label) : undefined,
+          };
+        })
+        .filter((e) => e.from && e.to)
+    : [];
+  return {
+    diagramType: normalizeDiagramType(obj.diagramType ?? obj.type),
+    title: obj.title ? String(obj.title) : undefined,
+    nodes,
+    edges,
+  };
+}
+
+const RawSlideDraftSchema = z
+  .object({
+    layout: z.string().optional(),
+    title: z.string().optional(),
+    subtitle: z.string().optional(),
+    eyebrow: z.string().optional(),
+    body: z.string().optional(),
+    bullets: z.array(z.union([z.string(), z.number()])).optional(),
+    columns: z
+      .array(
+        z.object({
+          heading: z.string().default("Блок"),
+          items: z.array(z.union([z.string(), z.number()])).default([]),
+        })
+      )
+      .optional(),
+    metrics: z
+      .array(
+        z.object({
+          value: z.union([z.string(), z.number()]).transform(String),
+          label: z.string().default("Показатель"),
+          delta: z.string().optional(),
+        })
+      )
+      .optional(),
+    quote: z
+      .object({
+        text: z.string(),
+        author: z.string().default("Автор"),
       })
-    )
-    .optional(),
-  metrics: z
-    .array(
-      z.object({
-        value: z.string(),
-        label: z.string(),
-        delta: z.string().optional(),
-      })
-    )
-    .optional(),
-  quote: z
-    .object({
-      text: z.string(),
-      author: z.string().default("Автор"),
-    })
-    .optional(),
-  timelineSteps: z
-    .array(
-      z.object({
-        period: z.string(),
-        title: z.string(),
-        detail: z.string(),
-      })
-    )
-    .optional(),
-  table: z
-    .object({
-      headers: z.array(z.string()).min(1),
-      rows: z.array(z.array(z.string())),
-    })
-    .optional(),
-  chart: z
-    .object({
-      chartType: z.enum(["bar", "line", "area", "pie", "donut"]).default("bar"),
-      title: z.string().default("Диаграмма"),
-      labels: z.array(z.string()).min(1),
-      series: z
-        .array(
-          z.object({
-            name: z.string(),
-            values: z.array(z.coerce.number()),
-          })
-        )
-        .min(1),
-    })
-    .optional(),
-  diagram: z
-    .object({
-      diagramType: z
-        .enum(["flow", "process", "hierarchy", "cycle"])
-        .default("flow"),
-      title: z.string().optional(),
-      nodes: z
-        .array(
-          z.object({
-            id: z.string(),
-            label: z.string(),
-            sublabel: z.string().optional(),
-          })
-        )
-        .min(2),
-      edges: z
-        .array(
-          z.object({
-            from: z.string(),
-            to: z.string(),
-            label: z.string().optional(),
-          })
-        )
-        .default([]),
-    })
-    .optional(),
-  notes: z.string().optional(),
-});
+      .optional(),
+    timelineSteps: z
+      .array(
+        z.object({
+          period: z.string().default("Этап"),
+          title: z.string().default("Шаг"),
+          detail: z.string().default(""),
+        })
+      )
+      .optional(),
+    table: z.unknown().optional(),
+    chart: z.unknown().optional(),
+    diagram: z.unknown().optional(),
+    notes: z.string().optional(),
+  })
+  .passthrough();
 
 function normalizeLayout(raw?: string): SlideLayoutId {
   if (raw && VALID_LAYOUTS.includes(raw as SlideLayoutId)) {
@@ -125,55 +209,73 @@ function normalizeLayout(raw?: string): SlideLayoutId {
 }
 
 function toSlideContentDraft(
-  parsed: z.infer<typeof SlideDraftSchema>
+  parsed: z.infer<typeof RawSlideDraftSchema>
 ): SlideContentDraft {
+  const chart = safeParseChart(parsed.chart);
+  const table = safeParseTable(parsed.table);
+  const diagram = safeParseDiagram(parsed.diagram);
+  let layout = normalizeLayout(parsed.layout);
+
+  if (layout === "chart-focus" && !chart) layout = "two-column";
+  if (layout === "table-focus" && !table) layout = "two-column";
+  if (layout === "diagram-flow" && !diagram) layout = "two-column";
+
   return {
-    layout: normalizeLayout(parsed.layout),
-    title: parsed.title,
+    layout,
+    title: parsed.title?.trim() || "Слайд",
     subtitle: parsed.subtitle,
     eyebrow: parsed.eyebrow,
     body: parsed.body,
-    bullets: parsed.bullets,
-    columns: parsed.columns,
+    bullets: parsed.bullets?.map(String),
+    columns: parsed.columns?.map((c) => ({
+      heading: c.heading,
+      items: c.items.map(String),
+    })),
     metrics: parsed.metrics,
     quote: parsed.quote,
     timelineSteps: parsed.timelineSteps,
-    table: parsed.table,
-    chart: parsed.chart,
-    diagram: parsed.diagram,
+    table,
+    chart,
+    diagram,
     notes: parsed.notes,
   };
 }
 
 const GeneratedDeckSchema = z.object({
-  title: z.string().min(1).default("Новая презентация"),
-  slides: z.array(SlideDraftSchema).min(1),
+  title: z.string().optional(),
+  slides: z.array(RawSlideDraftSchema).min(1),
 });
 
 export function parseGeneratedDeckResponse(raw: unknown): {
   title: string;
   slides: SlideContentDraft[];
 } {
-  const parsed = GeneratedDeckSchema.parse(raw);
+  const cleaned = stripNulls(raw);
+  const parsed = GeneratedDeckSchema.parse(cleaned);
   return {
-    title: parsed.title,
+    title: parsed.title?.trim() || "Новая презентация",
     slides: parsed.slides.map(toSlideContentDraft),
   };
 }
 
-const AiEditResponseSchema = z.object({
-  summary: z.string().default("Обновление по команде пользователя"),
-  mode: z.enum(["replace_slides", "append_slide"]).default("replace_slides"),
-  slides: z
-    .array(
-      z.object({
-        targetSlideId: z.string().optional(),
-        textPatches: z.record(z.string(), z.string()).optional(),
-        draft: SlideDraftSchema.optional(),
-      })
-    )
-    .min(1),
-});
+const AiEditSlidePatchSchema = z
+  .object({
+    targetSlideId: z.string().optional(),
+    slideId: z.string().optional(),
+    textPatches: z.record(z.string(), z.unknown()).optional(),
+    patches: z.record(z.string(), z.unknown()).optional(),
+    draft: RawSlideDraftSchema.optional(),
+  })
+  .passthrough();
+
+const AiEditResponseSchema = z
+  .object({
+    summary: z.string().optional(),
+    mode: z.enum(["replace_slides", "append_slide"]).optional(),
+    slides: z.array(AiEditSlidePatchSchema).optional(),
+    updatedSlides: z.array(AiEditSlidePatchSchema).optional(),
+  })
+  .passthrough();
 
 export type ParsedAiEditResponse = {
   summary: string;
@@ -186,15 +288,28 @@ export type ParsedAiEditResponse = {
 };
 
 export function parseAiEditResponse(raw: unknown): ParsedAiEditResponse {
-  const parsed = AiEditResponseSchema.parse(raw);
+  const cleaned = stripNulls(raw);
+  const parsed = AiEditResponseSchema.parse(cleaned);
+  const items = parsed.slides ?? parsed.updatedSlides ?? [];
+  if (items.length === 0) {
+    throw new Error("Ответ AI-редактора не содержит списка изменённых слайдов");
+  }
   return {
-    summary: parsed.summary,
-    mode: parsed.mode,
-    slides: parsed.slides.map((item) => ({
-      targetSlideId: item.targetSlideId,
-      textPatches: item.textPatches,
-      draft: item.draft ? toSlideContentDraft(item.draft) : undefined,
-    })),
+    summary: parsed.summary || "Обновление по команде пользователя",
+    mode: parsed.mode ?? "replace_slides",
+    slides: items.map((item) => {
+      const rawPatches = item.textPatches ?? item.patches;
+      const textPatches = rawPatches
+        ? Object.fromEntries(
+            Object.entries(rawPatches).map(([k, v]) => [k, String(v ?? "")])
+          )
+        : undefined;
+      return {
+        targetSlideId: item.targetSlideId ?? item.slideId,
+        textPatches,
+        draft: item.draft ? toSlideContentDraft(item.draft) : undefined,
+      };
+    }),
   };
 }
 
@@ -244,7 +359,8 @@ const GeneratedStyleSchema = z.object({
 });
 
 export function parseGeneratedStyleResponse(raw: unknown): PresentationTheme {
-  const parsed = GeneratedStyleSchema.parse(raw);
+  const cleaned = stripNulls(raw);
+  const parsed = GeneratedStyleSchema.parse(cleaned);
   const fallback = BUILTIN_THEMES[0];
   const headingFont = AVAILABLE_FONT_NAMES.includes(parsed.typography.headingFont)
     ? parsed.typography.headingFont
@@ -289,10 +405,11 @@ export function buildGenerationPrompts(opts: {
       ? "РЕЖИМ СОХРАНЕНИЯ ФОРМУЛИРОВОК: строго сохраняй исходные формулировки, факты и числа пользователя без переписывания, распределяя их по слайдам и макетам."
       : "РЕЖИМ AI-ПЕРЕРАБОТКИ: структурируй материал, формулируй чёткие заголовки и тезисы, выделяй ключевые цифры (big-metric), сравнения (comparison), графики (chart-focus), таблицы (table-focus) и схемы (diagram-flow).";
 
-  const systemPrompt = `Ты — ведущий архитектор презентаций на русском языке. Возвращай ТОЛЬКО валидный JSON без пояснений.
+  const systemPrompt = `Ты — ведущий архитектор презентаций на русском языке. Возвращай ТОЛЬКО валидный JSON без пояснений и без null-значений (ненужные поля просто опускай).
 ${modeRule}
 Чередуй макеты: title (первый слайд), two-column, three-column, big-metric, quote, comparison, timeline, chart-focus, table-focus, diagram-flow, section.
 Избегай нейрослопа и канцелярита. Слайды должны быть лаконичными, чтобы текст не переполнял блоки.
+ОБЯЗАТЕЛЬНО верни в массиве "slides" ровно столько слайдов, сколько запросил пользователь — не сокращай количество слайдов.
 
 Схема JSON:
 {
@@ -300,7 +417,6 @@ ${modeRule}
   "slides": [
     {
       "layout": "title | section | two-column | three-column | big-metric | quote | comparison | timeline | chart-focus | table-focus | diagram-flow",
-      "eyebrow": "опционально",
       "title": "Заголовок слайда",
       "subtitle": "опционально",
       "body": "опционально",
@@ -317,7 +433,7 @@ ${modeRule}
   ]
 }`;
 
-  const userPrompt = `Создай презентацию ровно из ${count} слайдов.
+  const userPrompt = `Создай презентацию, в которой в массиве "slides" должно быть РОВНО ${count} объектов.
 Тема: ${opts.topic || "Презентация по материалам"}
 ${opts.sourceText ? `Исходный текст:\n${opts.sourceText.slice(0, 18000)}` : ""}`;
 
@@ -353,7 +469,7 @@ export function buildEditPrompts(opts: {
       ),
   }));
 
-  const systemPrompt = `Ты — точный AI-редактор презентаций. Отвечай ТОЛЬКО валидным JSON.
+  const systemPrompt = `Ты — точный AI-редактор презентаций. Отвечай ТОЛЬКО валидным JSON без null-значений.
 Для правок текста используй "textPatches": {"<elementId>": "новый текст"}.
 Если пользователь просит сменить структуру/макет (в диаграмму, в 2 колонки, таблицу, схему) — верни "draft" в формате SlideContentDraft с нужным layout.
 Если пользователь просит добавить новый слайд — верни "mode": "append_slide" и "draft" нового слайда.
@@ -366,7 +482,7 @@ export function buildEditPrompts(opts: {
     {
       "targetSlideId": "id существующего слайда",
       "textPatches": { "el_xxx": "обновлённый текст" },
-      "draft": { "layout": "...", "title": "...", ... }
+      "draft": { "layout": "...", "title": "..." }
     }
   ]
 }`;

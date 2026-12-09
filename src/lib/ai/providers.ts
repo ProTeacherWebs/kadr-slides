@@ -33,10 +33,50 @@ export class AllProvidersFailedError extends Error {
   }
 }
 
+function formatProviderHttpError(
+  provider: "gemini" | "groq",
+  status: number,
+  rawBody: string
+): string {
+  const label = provider === "gemini" ? "Gemini Hydrogen" : "Groq 120B";
+  let parsedMessage = "";
+  try {
+    const json = JSON.parse(rawBody) as {
+      error?: { message?: string };
+      message?: string;
+    };
+    parsedMessage = json?.error?.message || json?.message || "";
+  } catch {
+    parsedMessage = rawBody.replace(/\s+/g, " ").trim();
+  }
+
+  if (status === 503) {
+    return `${label} временно перегружен (HTTP 503)`;
+  }
+  if (status === 429) {
+    return `${label}: превышен лимит запросов (HTTP 429)`;
+  }
+  if (status === 401 || status === 403) {
+    return `${label}: неверный или ограниченный API-ключ (HTTP ${status})`;
+  }
+  if (status === 404) {
+    return `${label}: указанная модель недоступна (HTTP 404)`;
+  }
+  const suffix = parsedMessage ? `: ${parsedMessage.slice(0, 140)}` : "";
+  return `${label} вернул HTTP ${status}${suffix}`;
+}
+
+function combineSignals(parent?: AbortSignal, timeoutMs = 45000): AbortSignal {
+  const timeoutSignal = AbortSignal.timeout(timeoutMs);
+  if (!parent) return timeoutSignal;
+  if (typeof AbortSignal.any === "function") {
+    return AbortSignal.any([parent, timeoutSignal]);
+  }
+  return parent;
+}
+
 export function extractJsonFromText(raw: string): unknown {
-  let cleaned = raw
-    .replace(/<think>[\s\S]*?<\/think>/gi, "")
-    .trim();
+  let cleaned = raw.replace(/<think>[\s\S]*?<\/think>/gi, "").trim();
 
   const fenceMatch = cleaned.match(/```(?:json)?\s*([\s\S]*?)\s*```/i);
   if (fenceMatch) {
@@ -98,14 +138,14 @@ async function callGeminiJson(opts: {
       ],
       generationConfig,
     }),
-    signal: opts.signal,
+    signal: combineSignals(opts.signal, 45000),
   });
 
   if (!response.ok) {
     const errText = await response.text().catch(() => "");
     throw new ProviderError(
       "gemini",
-      `Gemini HTTP ${response.status}: ${errText.slice(0, 180)}`,
+      formatProviderHttpError("gemini", response.status, errText),
       response.status
     );
   }
@@ -164,15 +204,16 @@ async function callGroqJson(opts: {
       ],
       response_format: { type: "json_object" },
       temperature: 0.35,
+      max_tokens: 16384,
     }),
-    signal: opts.signal,
+    signal: combineSignals(opts.signal, 45000),
   });
 
   if (!response.ok) {
     const errText = await response.text().catch(() => "");
     throw new ProviderError(
       "groq",
-      `Groq HTTP ${response.status}: ${errText.slice(0, 180)}`,
+      formatProviderHttpError("groq", response.status, errText),
       response.status
     );
   }
@@ -253,7 +294,7 @@ export async function executeAiJsonTask<T>(opts: {
       };
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
-      reasons.push(`${provider}: ${msg}`);
+      reasons.push(msg);
     }
   }
 

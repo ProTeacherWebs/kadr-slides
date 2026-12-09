@@ -1,26 +1,63 @@
 @import "tailwindcss";
 
 :root {
-  --background: #ffffff;
-  --foreground: #171717;
+  --surface-canvas: #f2f3f0;
+  --surface-panel: #ffffff;
+  --surface-subtle: #e8eae5;
+  --ink-primary: #16181a;
+  --ink-secondary: #596066;
+  --border-hairline: #d8dce0;
+  --accent: #1a56db;
+  --accent-hover: #1546b5;
+  --accent-soft: #ebf2ff;
+  --danger: #c81e1e;
+  --success: #15803d;
 }
 
 @theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
+  --color-background: var(--surface-canvas);
+  --color-foreground: var(--ink-primary);
+  --font-sans: var(--font-golos), "PT Sans", Arial, sans-serif;
+  --font-mono: var(--font-plex-mono), "PT Mono", monospace;
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  background-color: var(--surface-canvas);
+  color: var(--ink-primary);
+}
+
+.slide-text-safe {
+  overflow-wrap: break-word;
+  word-break: normal;
+  hyphens: none;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+@keyframes slideReveal {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
   }
 }
 
-body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+.animate-slide-reveal {
+  animation: slideReveal 260ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-slide-reveal {
+    animation: none;
+  }
 }

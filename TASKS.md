@@ -14,11 +14,11 @@
 ---
 
 ## Этап 2. Модель данных, дизайн-система, 5 стилей, 12 макетов, защита от переполнения и IndexedDB
-- [ ] **2.1** Настроить кириллические Google Fonts (`Golos Text`, `IBM Plex Mono`, `Cormorant Garamond`, `Manrope`, `Montserrat`, `Playfair Display`, `IBM Plex Sans`, `PT Sans`) и базовые токены Anti-Slop студии в `src/app/layout.tsx` и `src/app/globals.css`
-- [ ] **2.2** Описать полную модель презентации (`SLIDE_WIDTH = 960`, `SLIDE_HEIGHT = 540`, `SlideElement` 6 типов, `PresentationTheme`, `ProviderTelemetry`) в `src/types/presentation.ts`
-- [ ] **2.3** Реализовать 5 полноценных встроенных стилей (`editorial`, `swiss`, `midnight`, `botanical`, `blueprint`) с разной типографикой, геометрией и структурными мотивами (`src/lib/themes/presets.ts`)
-- [ ] **2.4** Реализовать галерею из 12 макетов с перекладкой (`src/lib/layout/layouts.ts`) и 3-уровневый движок контроля переполнения текста без обрезания и битых переносов (`src/lib/layout/overflow-engine.ts`)
-- [ ] **2.5** Реализовать слой IndexedDB (`src/lib/storage/db.ts`) для проектов, пользовательских стилей и настроек + проверить `lint`, `tsc`, `build`
+- [x] **2.1** Настроить кириллические Google Fonts (`Golos Text`, `IBM Plex Mono`, `Cormorant Garamond`, `Manrope`, `Montserrat`, `Playfair Display`, `IBM Plex Sans`, `PT Sans`) и базовые токены Anti-Slop студии в `src/app/layout.tsx` и `src/app/globals.css`
+- [x] **2.2** Описать полную модель презентации (`SLIDE_WIDTH = 960`, `SLIDE_HEIGHT = 540`, `SlideElement` 6 типов, `PresentationTheme`, `ProviderTelemetry`) в `src/types/presentation.ts`
+- [x] **2.3** Реализовать 5 полноценных встроенных стилей (`editorial`, `swiss`, `midnight`, `botanical`, `blueprint`) с разной типографикой, геометрией и структурными мотивами (`src/lib/themes/presets.ts`)
+- [x] **2.4** Реализовать галерею из 12 макетов с перекладкой (`src/lib/layout/layouts.ts`) и 3-уровневый движок контроля переполнения текста без обрезания и битых переносов (`src/lib/layout/overflow-engine.ts`)
+- [x] **2.5** Реализовать слой IndexedDB (`src/lib/storage/db.ts`) для проектов, пользовательских стилей и настроек + проверить `lint`, `tsc`, `build`
 
 ---
 

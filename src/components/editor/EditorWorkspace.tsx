@@ -46,6 +46,7 @@ import {
   updatePresentOnly,
 } from "@/lib/editor/history";
 import { clamp, createId } from "@/lib/utils";
+import { downloadDeckExport } from "@/lib/export/client-download";
 import { EditorToolbar, InsertElementType } from "./EditorToolbar";
 import { SlideFilmstrip } from "./SlideFilmstrip";
 import { SlideCanvas } from "./SlideCanvas";
@@ -659,14 +660,20 @@ export function EditorWorkspace({ deckId }: EditorWorkspaceProps) {
     showToast("Правки применены (отмена одним Ctrl+Z)");
   };
 
-  const handleExport = (format: "pdf" | "pptx") => {
+  const handleExport = async (format: "pdf" | "pptx") => {
     setExportingFormat(format);
-    setTimeout(() => {
-      setExportingFormat(null);
+    try {
+      await downloadDeckExport(deck, format, activeTheme);
+      showToast(`Файл ${format.toUpperCase()} сформирован и скачан`);
+    } catch (err) {
       showToast(
-        `Серверный экспорт в ${format.toUpperCase()} будет подключён на Этапе 7`
+        err instanceof Error
+          ? err.message
+          : `Ошибка экспорта в ${format.toUpperCase()}`
       );
-    }, 200);
+    } finally {
+      setExportingFormat(null);
+    }
   };
 
   return (

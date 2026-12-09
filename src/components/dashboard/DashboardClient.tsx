@@ -27,6 +27,7 @@ import {
 import { resolveTheme } from "@/lib/themes/presets";
 import { ScaledSlideFrame } from "@/components/slide/SlideRenderer";
 import { formatRelativeDate } from "@/lib/utils";
+import { downloadDeckExport } from "@/lib/export/client-download";
 
 function pluralizeProjects(count: number): string {
   const mod10 = count % 10;
@@ -49,6 +50,8 @@ export function DashboardClient() {
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameValue, setRenameValue] = useState("");
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [exportingKey, setExportingKey] = useState<string | null>(null);
+  const [exportError, setExportError] = useState<string | null>(null);
 
   const refreshAll = useCallback(async () => {
     const [loadedDecks, loadedStyles] = await Promise.all([
@@ -121,6 +124,25 @@ export function DashboardClient() {
     await refreshAll();
   };
 
+  const handleCardExport = async (
+    deck: Deck,
+    theme: PresentationTheme,
+    format: "pdf" | "pptx"
+  ) => {
+    const key = `${deck.id}-${format}`;
+    setExportingKey(key);
+    setExportError(null);
+    try {
+      await downloadDeckExport(deck, format, theme);
+    } catch (err) {
+      setExportError(
+        err instanceof Error ? err.message : "Ошибка экспорта файла"
+      );
+    } finally {
+      setExportingKey(null);
+    }
+  };
+
   const deckPendingDelete = decks.find((d) => d.id === confirmDeleteId);
 
   return (
@@ -172,6 +194,15 @@ export function DashboardClient() {
           </Link>
         </div>
       </div>
+
+      {exportError && (
+        <div
+          role="alert"
+          className="mt-4 p-3 rounded-[4px] bg-red-50 border border-red-200 text-xs text-[var(--danger)]"
+        >
+          {exportError}
+        </div>
+      )}
 
       {!loading && decks.length === 0 && (
         <section className="mt-10 bg-white border border-[var(--border-hairline)] rounded-[6px] p-8 sm:p-10 max-w-2xl">
@@ -308,6 +339,24 @@ export function DashboardClient() {
                     </Link>
 
                     <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        disabled={exportingKey === `${deck.id}-pdf`}
+                        onClick={() => handleCardExport(deck, theme, "pdf")}
+                        title="Экспорт в векторный PDF"
+                        className="h-7 px-1.5 rounded-[4px] border border-[var(--border-hairline)] text-[10px] font-mono text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] hover:bg-[var(--surface-canvas)] disabled:opacity-50 cursor-pointer"
+                      >
+                        {exportingKey === `${deck.id}-pdf` ? "…" : "PDF"}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={exportingKey === `${deck.id}-pptx`}
+                        onClick={() => handleCardExport(deck, theme, "pptx")}
+                        title="Экспорт в редактируемый PPTX"
+                        className="h-7 px-1.5 rounded-[4px] border border-[var(--border-hairline)] text-[10px] font-mono text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] hover:bg-[var(--surface-canvas)] disabled:opacity-50 cursor-pointer"
+                      >
+                        {exportingKey === `${deck.id}-pptx` ? "…" : "PPTX"}
+                      </button>
                       <button
                         type="button"
                         onClick={() => handleStartRename(deck)}
